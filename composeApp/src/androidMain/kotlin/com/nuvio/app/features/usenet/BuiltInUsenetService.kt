@@ -1,6 +1,8 @@
 package com.nuvio.app.features.usenet
 
 import android.util.Log
+import com.nuvio.app.features.debrid.DebridSettings
+import com.nuvio.app.features.debrid.DebridStreamFormatter
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.parseRuntimeMinutes
@@ -99,6 +101,12 @@ internal class BuiltInUsenetService(
     private val catalog: UsenetCatalogSource? = null,
     /** Whether results show the size badge; unit tests keep the size in the details. */
     private val sizeBadges: suspend () -> Boolean = { false },
+    /**
+     * The stream formatter's templates, which debrid results use; read when
+     * [UsenetSourceConfiguration.useStreamFormatter] is on. Without them results keep their usual text.
+     */
+    private val streamTemplates: suspend () -> DebridSettings? = { null },
+    private val formatter: DebridStreamFormatter = DebridStreamFormatter(),
 ) {
     /** [contentId] is the title's own id, its meta's, when known. */
     fun search(config: UsenetSourceConfiguration, type: String, videoId: String,
@@ -106,6 +114,11 @@ internal class BuiltInUsenetService(
         groupId: String = BUILT_IN_USENET_GROUP_ID, contentId: String? = null): Flow<UsenetSearchUpdate> = flow {
         if (!config.ready || type.lowercase() !in BUILT_IN_USENET_TYPES) return@flow
         val text = labels()
+        val templates = if (config.useStreamFormatter) {
+            try { streamTemplates() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        } else null
         val series = type.lowercase() != "movie"
         val (idSeason, idEpisode) = episodeNumbers(videoId)
         val baseImdb = videoId.substringBefore(':').takeIf { it.matches(Regex("tt\\d+")) }
@@ -268,7 +281,7 @@ internal class BuiltInUsenetService(
                             it.toStream(config, series, groupName, groupId, text, outcome.failed, outcome.played,
                                 pack = series && it.packSeasons.isNotEmpty(), seasonEpisodes = seasonCounts(),
                                 sibling = outcome.sibling, searched = searched, runtimeMinutes = minutes,
-                                profile = profile, sizeBadge = sizeBadge)
+                                profile = profile, sizeBadge = sizeBadge, templates = templates)
                         }, isLoading = loading)))
                 }
                 // The list appears whole once every indexer answered, unless one is slow: after a short
@@ -416,12 +429,14 @@ internal class BuiltInUsenetService(
      * [searched] is the season and episode the release was searched by, when they differ from the
      * episode's own. [runtimeMinutes], the movie's or episode's, gives the bitrate; [profile], the
      * ranking profile, the release's quality tier. With [sizeBadge], the size badge results show, a
-     * single video's size is left out of the details: the badge shows the same.
+     * single video's size is left out of the details: the badge shows the same. With [templates], the
+     * stream formatter's, they name and describe the result.
      */
     private fun UsenetRelease.toStream(config: UsenetSourceConfiguration, series: Boolean, groupName: String,
         groupId: String, text: UsenetLabels, failed: Boolean = false, played: Boolean = false, pack: Boolean = false,
         seasonEpisodes: Map<Int, Int>? = null, sibling: SiblingOutcome? = null, searched: Pair<Int, Int>? = null,
-        runtimeMinutes: Int? = null, profile: StreamRankingProfile? = null, sizeBadge: Boolean = false): StreamItem {
+        runtimeMinutes: Int? = null, profile: StreamRankingProfile? = null, sizeBadge: Boolean = false,
+        templates: DebridSettings? = null): StreamItem {
         fun gb(bytes: Long) = "%.2f GB".format(Locale.ROOT, bytes / (1024.0 * 1024 * 1024))
         // A pack's size is its seasons', not the episode's that plays: with their episode counts, the
         // size badge shows an episode's share and the details keep the whole size.
@@ -461,10 +476,17 @@ internal class BuiltInUsenetService(
         val details = listOfNotNull(named.audio, UsenetReleaseLabels.languages(named.languages), sizeLabel, bitrate, age,
             indexerName.takeIf { it.isNotBlank() }, named.group.takeIf { !config.showReleaseNames })
             .joinToString(" • ")
+        // With the stream formatter on, its templates name and describe the result; either keeps the
+        // usual text when its template renders nothing.
+        val formatted = templates?.let {
+            formatter.render(it, UsenetResultValues.of(this, episodeShare, failed, formatter::languageEmoji,
+                bitrate = bitrate, tier = tier, addonName = groupName))
+        }
         return StreamItem(
-            name = name,
+            name = formatted?.first?.ifBlank { null } ?: name,
             title = title,
-            description = listOfNotNull(title.takeIf { config.showReleaseNames }, details.ifEmpty { null }).joinToString("\n"),
+            description = formatted?.second?.ifBlank { null }
+                ?: listOfNotNull(title.takeIf { config.showReleaseNames }, details.ifEmpty { null }).joinToString("\n"),
             sourceName = groupName,
             addonName = groupName,
             addonId = groupId,

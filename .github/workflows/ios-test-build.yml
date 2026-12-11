@@ -72,9 +72,8 @@ jobs:
         if: env.RELEASE_PROPERTIES_BASE64 == ''
         run: |
           # Fork test build: no backend, so accounts and sync are unavailable.
-          printf 'NUVIO_SUPABASE_URL=https://backend.invalid
-NUVIO_SUPABASE_ANON_KEY=none
-' > local.properties
+          echo "NUVIO_SUPABASE_URL=https://backend.invalid" > local.properties
+          echo "NUVIO_SUPABASE_ANON_KEY=none" >> local.properties
 
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh

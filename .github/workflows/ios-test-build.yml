@@ -68,6 +68,14 @@ jobs:
           printf '%s' "${RELEASE_PROPERTIES_BASE64}" | base64 --decode > local.properties
           sed -i '' -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
 
+      - name: Configure placeholder runtime properties
+        if: env.RELEASE_PROPERTIES_BASE64 == ''
+        run: |
+          # Fork test build: no backend, so accounts and sync are unavailable.
+          printf 'NUVIO_SUPABASE_URL=https://backend.invalid
+NUVIO_SUPABASE_ANON_KEY=none
+' > local.properties
+
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
